@@ -13,7 +13,6 @@ recipe:
 source:
   url: https://github.com/isaac-sim/IsaacLab/archive/refs/tags/v${{ version }}.tar.gz
   sha256: 7d751e71662318cf2a545d6465bbc7d853c7537581b66625a4a990d8e9ff28d1
-  # No source-layout patch is needed because upstream flattens the package itself (stage.py).
   patches:
     # Python 3.14 compatibility.
     - patches/0001-support-python-3.14-annotations-in-configclass.patch
@@ -32,36 +31,24 @@ outputs:
       name: isaaclab-build
     build:
       script:
-        # Install every workspace member under source/, minus skip_extensions.
-        # Kit-only stubs without a Python project are skipped by find.
+        # Stage and install the aggregate package as upstream's wheel does.
+        # stage.py flattens every workspace member into a top-level module, copies config/ and data/ next to each module, rewrites the extension paths, and generates a pyproject.toml with the release version.
+        # It also copies apps/, examples/ and tools/template into the isaaclab package, so isaaclab/paths.py::ISAACLAB_ROOT resolves them.
+        - ${{ PYTHON }} tools/wheel_builder/stage.py stage "${{ version }}"
+        # Drop the skipped extensions, which have no backend on conda-forge.
         - |
-          set -euo pipefail
-          find source/isaaclab source/isaaclab_* -maxdepth 1 \
-            \( -name pyproject.toml -o -name setup.py \) -printf '%h\n' \
-            | sort -u | while read -r ext; do
-            pkg=$(basename "$ext")
-            case " ${{ skip_extensions }} " in
-              *" $pkg "*) echo "::warning::skip $pkg, backend missing on conda-forge"; continue ;;
-            esac
-            ${{ PYTHON }} -m pip install "./$ext" -vv --no-deps --no-build-isolation
+          for pkg in ${{ skip_extensions }}; do
+            echo "::warning::skip $pkg, backend missing on conda-forge"
+            rm -rf "stage/src/$pkg" "stage/src/isaaclab/source/$pkg"
           done
-        # Co-locate the runtime resources inside the flat package, so isaaclab/_paths.py::ISAACLAB_ROOT resolves them.
-        - cp -r apps "${{ SP_DIR }}/isaaclab/apps"
-        # apps/ ships no __init__.py, so make each directory importable.
-        - find "${{ SP_DIR }}/isaaclab/apps" -type d -exec touch {}/__init__.py \;
-        - mkdir -p "${{ SP_DIR }}/isaaclab/tools"
-        - cp -r tools/template "${{ SP_DIR }}/isaaclab/tools/template"
-        # Backs the `isaaclab demo` and `isaaclab example` catalogs (isaaclab/programs.py).
-        - cp -r examples "${{ SP_DIR }}/isaaclab/examples"
-        # Reinject the third-party deps into the installed metadata, since the per-member installs drop them.
-        # The base pip_check then validates them against upstream.
-        # Names only, since conda-forge serves newer builds, and closed-source deps are excluded.
-        - ${{ PYTHON }} tools/wheel_builder/gen_pyproject.py pyproject.toml gen_deps.toml "0"
-        - ${{ PYTHON }} "${{ RECIPE_DIR }}/gen_extra_metadata.py" base gen_deps.toml "${{ SP_DIR }}"
+        - ${{ PYTHON }} -m pip install ./stage -vv --no-deps --no-build-isolation
+        # Replace the installed third-party requirements with the same set by name.
+        # The base pip_check then validates them, since conda-forge serves newer builds than upstream's pins and closed-source deps are excluded.
+        - ${{ PYTHON }} "${{ RECIPE_DIR }}/gen_extra_metadata.py" base stage/pyproject.toml "${{ SP_DIR }}"
         # Generate a synthetic dist-info per packaged extra (the list lives in gen_extra_metadata.py).
         # The same call stops the build if upstream adds, renames or removes an extra.
         # Each metapackage selects its own for pip_check (see gen_extra_metadata.py).
-        - ${{ PYTHON }} "${{ RECIPE_DIR }}/gen_extra_metadata.py" extras gen_deps.toml pyproject.toml "${{ SP_DIR }}" "${{ version }}"
+        - ${{ PYTHON }} "${{ RECIPE_DIR }}/gen_extra_metadata.py" extras stage/pyproject.toml pyproject.toml "${{ SP_DIR }}" "${{ version }}"
     requirements:
       host:
         - pip
@@ -71,7 +58,7 @@ outputs:
   # ========
   # isaaclab
   # ========
-  # The bundled package contains every workspace member.
+  # The bundled package contains every workspace member as a top-level module.
   # The synthetic isaaclab_extra_* dist-infos are excluded because they are the metapackages' payload.
   - package:
       name: isaaclab
@@ -156,6 +143,9 @@ outputs:
           - isaaclab --help
           - isaaclab train --help
           - isaaclab play --help
+          # The distribution carries the release version and the resources next to each module.
+          - python -c "import importlib.metadata as m; v = m.version('isaaclab'); assert v == '${{ version }}', v"
+          - python -c "import os, isaaclab_assets as a; assert os.path.isdir(a.ISAACLAB_ASSETS_DATA_DIR), a.ISAACLAB_ASSETS_DATA_DIR"
           # Every demo and example script resolves inside the installed package.
           - python -c "from isaaclab.programs import DEMOS, EXAMPLES; missing = [p.relative_path for p in DEMOS + EXAMPLES if not p.path.is_file()]; assert not missing, missing"
       # Runs upstream's unit suite against the installed package.

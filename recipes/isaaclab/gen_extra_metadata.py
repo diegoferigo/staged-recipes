@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """Generate the .dist-info metadata that lets ``pip check`` catch dependency drift.
 
-The recipe installs each bundled Isaac Lab package with ``pip install --no-deps``,
-so the resulting metadata carries no third-party requirements and ``pip check``
-has nothing to validate. This script rebuilds that metadata from the dependency
-set upstream's ``tools/wheel_builder/gen_pyproject.py`` writes to ``gen_deps.toml``.
+The recipe installs the package staged by upstream's ``tools/wheel_builder/stage.py``.
+Its metadata pins third-party requirements to upstream's exact versions, and conda-forge usually serves other builds,
+so ``pip check`` would fail on pins the recipe deliberately relaxes.
+This script rewrites the metadata from the dependency set that upstream's ``tools/wheel_builder/gen_pyproject.py``
+writes into the staged ``pyproject.toml``.
 
-The ``base`` subcommand reinjects the core third-party requirements into the
-installed ``isaaclab`` metadata, and strips the closed-source ones that some
-members pin (for example ``isaaclab_ov`` depends on ``ovstage``).
+The ``base`` subcommand replaces the installed ``isaaclab`` requirements with the core ones by name,
+without the closed-source ones.
 
 The ``extras`` subcommand handles the optional-dependency metapackages. Since
 ``pip check`` ignores ``; extra == "..."`` markers, it writes for each extra a
@@ -112,16 +112,12 @@ def load_deps(path: str, group: str | None = None) -> list[str]:
 def cmd_base(gen_deps_path: str, site_packages: str) -> None:
     names = sorted({dist_name(d) for d in load_deps(gen_deps_path)} - MISSING)
 
-    for meta in glob.glob(os.path.join(site_packages, "isaaclab*.dist-info", "METADATA")):
-        kept = [
-            line
-            for line in open(meta, encoding="utf-8").read().splitlines()
-            if not (line.startswith("Requires-Dist:") and dist_name(line.split(":", 1)[1]) in MISSING)
-        ]
-        open(meta, "w", encoding="utf-8").write("\n".join(kept) + "\n")
-
     core = glob.glob(os.path.join(site_packages, "isaaclab-*.dist-info", "METADATA"))[0]
-    lines = open(core, encoding="utf-8").read().splitlines()
+    lines = [
+        line
+        for line in open(core, encoding="utf-8").read().splitlines()
+        if not line.startswith(("Requires-Dist:", "Provides-Extra:"))
+    ]
     i = lines.index("") if "" in lines else len(lines)
     lines[i:i] = [f"Requires-Dist: {name}" for name in names]
     open(core, "w", encoding="utf-8").write("\n".join(lines) + "\n")
