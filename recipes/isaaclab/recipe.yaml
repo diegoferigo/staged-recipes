@@ -145,7 +145,7 @@ outputs:
           - isaaclab play --help
           # The distribution carries the release version and the resources next to each module.
           - python -c "import importlib.metadata as m; v = m.version('isaaclab'); assert v == '${{ version }}', v"
-          - python -c "import os, isaaclab_assets as a; assert os.path.isdir(a.ISAACLAB_ASSETS_DATA_DIR), a.ISAACLAB_ASSETS_DATA_DIR"
+          - python -c "import os, isaaclab_assets as a; assert a.ISAACLAB_ASSETS_EXT_DIR == os.path.dirname(a.__file__), a.ISAACLAB_ASSETS_EXT_DIR"
           # Every demo and example script resolves inside the installed package.
           - python -c "from isaaclab.programs import DEMOS, EXAMPLES; missing = [p.relative_path for p in DEMOS + EXAMPLES if not p.path.is_file()]; assert not missing, missing"
       # Runs upstream's unit suite against the installed package.
